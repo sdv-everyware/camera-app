@@ -39,5 +39,6 @@ shared: change both sides.
 
 A change lands through its own branch, a review by another agent and the user's word
 (`vendor/sdv-everyware/everyware/AGENTS.md`, "How a change lands"; `scripts/feature.sh` there).
-The hooks in `scripts/git-hooks/` refuse a commit on `main`, by another author, with something
-private in it or with an AI attribution.
+The hooks in `scripts/git-hooks/` refuse a commit on `main`, by an author other than the one set in
+the repository (or with none set there), with something private in it, or with a message
+that the person's own file `~/.config/everyware/commit-words` refuses.
