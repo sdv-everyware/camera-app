@@ -41,6 +41,10 @@ pub struct CommandLineArgs {
     /// Seconds between two stills in the tile.
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u64).range(1..=600))]
     pub still_interval: u64,
+    /// The tile plays the stream: every frame is its picture while the full view is closed, not
+    /// one every `still_interval`.
+    #[arg(long)]
+    pub live_tile: bool,
     /// Frames a second of the full view, at most: the camera's fastest rate up to it.
     #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=60))]
     pub live_fps: u32,
@@ -95,7 +99,7 @@ impl CommandLineArgs {
 /// A zone of the panel this app draws: a display of its looper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone {
-    /// The camera tile of the dashboard: a still every few seconds.
+    /// The camera tile of the dashboard: a still every few seconds, or the stream.
     Tile,
     /// The full view the panel opens from the tile: live video.
     Live,

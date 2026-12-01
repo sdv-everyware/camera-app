@@ -19,8 +19,8 @@
 //!                                               every change): the tile's LIVE chip
 //! ```
 //!
-//! A connection that asked for live keeps the camera live until it says still or closes: a
-//! panel that dies does not leave the camera streaming at the live rate. Anything else than
+//! A connection that asked for live keeps the full view live until it says still or closes: a
+//! panel that dies does not leave the full view's frames coming. Anything else than
 //! the two words, or a line longer than MAX_LINE, ends the connection.
 
 use std::collections::HashSet;

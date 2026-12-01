@@ -87,6 +87,13 @@ impl Stills {
         self.last.is_none_or(|t| now.saturating_duration_since(t) >= self.interval)
     }
 
+    /// Whether the frame of `now` is the tile's picture. A tile that plays the stream (`plays`)
+    /// takes every frame; behind the open full view it keeps to its stills, as a tile that
+    /// does not play: nobody watches it there.
+    pub fn wants(&self, now: Instant, plays: bool, full_view: bool) -> bool {
+        (plays && !full_view) || self.due(now)
+    }
+
     /// A still was shown at `now`.
     pub fn taken(&mut self, now: Instant) {
         self.last = Some(now);
@@ -133,6 +140,22 @@ mod tests {
         assert!(s.due(t0 + Duration::from_secs(5)));
         s.reset();
         assert!(s.due(t0));
+    }
+
+    #[test]
+    fn a_tile_that_plays_takes_every_frame_until_the_full_view_opens() {
+        let t0 = Instant::now();
+        let mut s = Stills::new(Duration::from_secs(5));
+        s.taken(t0);
+        let next_frame = t0 + Duration::from_millis(40);
+        assert!(!s.wants(next_frame, false, false), "stills: the next frame is not due");
+        assert!(s.wants(next_frame, true, false), "plays: every frame");
+        assert!(!s.wants(next_frame, true, true), "plays, behind the full view: stills");
+        assert!(s.wants(t0 + Duration::from_secs(5), true, true), "and a still when one is due");
+        // a tile that does not play: the still schedule, whatever the full view does
+        assert!(!s.wants(next_frame, false, true));
+        assert!(s.wants(t0 + Duration::from_secs(5), false, false));
+        assert!(s.wants(t0 + Duration::from_secs(5), false, true));
     }
 
     #[test]
