@@ -21,8 +21,8 @@
 //!   panel ─"live"/"still"─► control socket ◄─"on"/"off"─┘              #zone/camera-live
 //! ```
 //!
-//! The tile shows a still every few seconds; the full view, while the panel shows it, live
-//! video. Without a camera both show the offline state, and the camera is looked for again;
+//! The tile shows a still every few seconds, or with `--live-tile` the stream; the full view,
+//! while the panel shows it, live video. Without a camera both show the offline state, and the camera is looked for again;
 //! started with `--clip`, they show that clip instead (source.rs).
 
 use crate::actions::CameraAction;
@@ -102,7 +102,7 @@ fn main() {
             std::process::exit(1);
         }
         Err(e) => {
-            log::error!("camera: no control socket at {} ({e}): stills only, the panel hears nothing", control.display());
+            log::error!("camera: no control socket at {} ({e}): no full view, the panel hears nothing", control.display());
             control::Board::none()
         }
     };
@@ -165,6 +165,7 @@ fn main() {
                 clip_fps: args.clip_fps,
             },
             still_interval: Duration::from_secs(args.still_interval),
+            live_tile: args.live_tile,
         },
         modes_rx,
         pictures,

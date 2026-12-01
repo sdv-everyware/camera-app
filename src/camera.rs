@@ -14,9 +14,11 @@
 //! pictures. In stills (the panel shows only the tile) the stream runs at the still rate and
 //! one frame every `still_interval` becomes the tile's picture; live (the panel shows the full
 //! view, control.rs) the stream runs at the live rate and every frame becomes the full view's
-//! picture, the tile still getting its still. Without a camera, or when it stops, the zones
-//! show the offline state and the thread looks for the camera again every RETRY. With a clip
-//! (`--clip`, source.rs) the clip's pictures come instead while there is no camera.
+//! picture, the tile still getting its still. With `live_tile` the tile plays the stream: the
+//! stream always runs at the live rate and every frame is the tile's picture too, while the
+//! full view is closed. Without a camera, or when it stops, the zones show the offline state
+//! and the thread looks for the camera again every RETRY. With a clip (`--clip`, source.rs)
+//! the clip's pictures come instead while there is no camera.
 //!
 //! ```text
 //! V4L2 or the clip ──frame──► decode (MJPEG: libjpeg-turbo, YUYV: picture.rs) ──cut to the zone's aspect──►
@@ -64,6 +66,8 @@ pub struct Settings {
     /// The camera, and the clip that stands in for it (source.rs).
     pub wanted: Wanted,
     pub still_interval: Duration,
+    /// The tile plays the stream (status.rs, `Stills::wants`).
+    pub live_tile: bool,
 }
 
 /// Starts the thread. `modes` says live (true) or stills; `pictures` takes the zones' pictures,
@@ -99,6 +103,8 @@ struct Worker {
     meter: Live,
     meter_since: Instant,
     last_shown: Option<Instant>,
+    /// The time the tile shows: the reducer hears of a new one only.
+    tile_time: String,
 }
 
 impl Worker {
@@ -124,7 +130,13 @@ impl Worker {
             meter: Live::default(),
             meter_since: Instant::now(),
             last_shown: None,
+            tile_time: String::new(),
         }
+    }
+
+    /// Whether the stream runs at the live rate: for the full view, or for a tile that plays.
+    fn fast(&self) -> bool {
+        self.live || self.settings.live_tile
     }
 
     fn run(mut self) {
@@ -132,7 +144,7 @@ impl Worker {
         self.publish(Status::Starting);
         loop {
             self.take_modes();
-            match Source::open(&self.settings.wanted, self.live) {
+            match Source::open(&self.settings.wanted, self.fast()) {
                 Ok(mut camera) => {
                     self.stills.reset();
                     self.health = Health::default();
@@ -162,11 +174,14 @@ impl Worker {
         let mut stalls = 0;
         loop {
             let was_live = self.live;
+            let was_fast = self.fast();
             self.take_modes();
-            if self.live != was_live {
-                if let Err(e) = camera.set_live(self.live) {
+            if self.fast() != was_fast {
+                if let Err(e) = camera.set_live(self.fast()) {
                     return e;
                 }
+            }
+            if self.live != was_live {
                 self.meter = Live::default();
                 self.meter_since = Instant::now();
                 self.last_shown = None;
@@ -199,12 +214,14 @@ impl Worker {
         }
     }
 
-    /// One frame: the full view's picture when live, the tile's when a still is due. A live
-    /// frame is decoded whatever the looper does and then waits for it (READY_WAIT): the decode
-    /// and the panel's frame overlap. A tile whose last still the looper has not taken skips it.
+    /// One frame: the full view's picture when live, the tile's when a still is due or the tile
+    /// plays. A live frame is decoded whatever the looper does and then waits for it
+    /// (READY_WAIT): the decode and the panel's frame overlap. A tile whose last picture the
+    /// looper has not taken skips this one.
     fn on_frame(&mut self, camera: &Source, frame: &Frame) {
         let now = Instant::now();
-        let still = self.stills.due(now) && now.duration_since(self.started) >= WARM_UP;
+        let still = self.stills.wants(now, self.settings.live_tile, self.live)
+            && now.duration_since(self.started) >= WARM_UP;
         let mut zones = Vec::new();
         if still && self.pictures.ready(Zone::Tile) {
             zones.push(Zone::Tile);
@@ -238,7 +255,12 @@ impl Worker {
                 }
                 if zones.contains(&Zone::Tile) {
                     self.stills.taken(now);
-                    let _ = self.actions.send(Actions::CustomAction(CameraAction::Still(clock_now())));
+                    // a tile that plays gets many pictures a second: the reducer runs for a new time only
+                    let time = clock_now();
+                    if time != self.tile_time {
+                        self.tile_time.clone_from(&time);
+                        let _ = self.actions.send(Actions::CustomAction(CameraAction::Still(time)));
+                    }
                 }
                 self.publish(Status::On);
             }

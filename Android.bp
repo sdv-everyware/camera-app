@@ -12,7 +12,7 @@
 
 // camera_app: the panel's camera. A harry app without a screen of its own: it draws a USB
 // webcam's picture into two zones of the panel (smarthome-app) over Wayland, the tile
-// (#zone/camera, a still every few seconds) and the full view (#zone/camera-live, live video
+// (#zone/camera, a still every few seconds or the stream) and the full view (#zone/camera-live, live video
 // while the panel shows it). Lives here and not in vendor/sdv-everyware because harry's
 // app-side crates (the zone client's looper, the app utils, har_log) are only visible to
 // modules under packages/services/display_safety.

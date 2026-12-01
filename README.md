@@ -10,7 +10,7 @@ its looper is a Wayland zone client (`libharry_app_platform_specific_client`), a
                                │                                            │ har_zone, dmabuf
                                └─state─► reducer ─► presenter ─► UI model ──┘
                                                                             ▼
- panel (smarthome_app)  #camera/feed ◄─── #zone/camera       (904 x 360, a still every 1 s)
+ panel (smarthome_app)  #camera/feed ◄─── #zone/camera       (904 x 360, plays; or a still every 1 s)
                         full view    ◄─── #zone/camera-live  (1920 x 1080, live while shown)
    tile's ↗ / close ──"live" / "still"──► control socket har-camera ──► camera thread
    LIVE chip       ◄──"on" / "off"──────┘
@@ -18,10 +18,14 @@ its looper is a Wayland zone client (`libharry_app_platform_specific_client`), a
 
 - **The tile**: a still every `--still-interval` seconds (2; the image's service asks for 1), cut to the tile's aspect (the
   middle of the picture, never stretched), with the time it was taken at the top right. The
-  stream runs at the camera's slowest rate from 5 frames a second.
+  stream runs at the camera's slowest rate from 5 frames a second. With `--live-tile` (the
+  image's service has it) the tile plays the stream: the stream runs at the live rate and every
+  frame is the tile's picture; while the full view is open over the tile, the tile is back to
+  its stills.
 - **The full view**: while the panel says `live`, every frame goes to `#zone/camera-live`, at
   the camera's fastest rate up to `--live-fps` (30). When the panel says `still` or closes its
-  connection, the camera goes back to stills and the full view to its dark fill.
+  connection, the full view goes back to its dark fill, and the camera to stills (with
+  `--live-tile`: the tile plays again).
 - **No camera**: both zones show "Camera offline" with the reason (none connected, busy, no
   permission, no pictures, format not supported), the panel hears `off`, and the camera is
   looked for every 2 s: a replugged camera comes back by itself.
@@ -34,7 +38,7 @@ A camera frame never goes through the reducer: the camera thread sends its pixel
 its zone (`src/pictures.rs`, as harry's reference app does with its camera preview:
 `ResourceManagerClient::update`), and the looper redraws only the display that shows the slot.
 At most one frame per zone is on its way to the looper; a slow panel gets fewer frames. The
-reducer runs for a picture's first size, a still's time and a change of the state. Closing the
+reducer runs for a picture's first size, a new time on the tile and a change of the state. Closing the
 full view puts one dark pixel into its slot, so it opens dark next time, not on an old frame.
 
 ## The camera
