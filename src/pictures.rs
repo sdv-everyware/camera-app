@@ -23,6 +23,7 @@
 
 use crate::config::Zone;
 use customizations::ImageContentData;
+use har_graphics_types::Resource;
 use har_platform_api::looper::ResourceManagerClient;
 use har_platform_api::resource_manager::ResourceManager;
 use har_types::resources::{RawImageData, ResourceToken};
@@ -66,7 +67,7 @@ impl Pictures {
         let slot = &self.slots[zone as usize];
         match &slot.sent {
             None => true,
-            Some(sent) => self.storage.get_resource(slot.token).is_some_and(|r| Arc::ptr_eq(&r.data, sent)),
+            Some(sent) => self.storage.get_resource(slot.token).is_some_and(|r| matches!(r, Resource::Raster(image) if Arc::ptr_eq(&image.data, sent))),
         }
     }
 

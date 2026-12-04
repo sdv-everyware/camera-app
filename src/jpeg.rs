@@ -24,7 +24,7 @@ pub enum JpegError {
     Unexpected(u32, u32),
 }
 
-extern "C" {
+unsafe extern "C" {
     fn camera_jpeg_decode_rgba(
         src: *const u8,
         src_len: usize,

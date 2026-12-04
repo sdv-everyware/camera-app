@@ -36,9 +36,10 @@ use har_platform_api::commlib::api::DocumentSwitch;
 use har_platform_api::commlib::responder::{ChannelResponder, ResponseMonitorThread};
 use har_platform_api::graphics::FontInfo;
 use har_platform_api::looper::{create_resource_manager_client, DisplayId, Looper, LooperOptions};
-use harry::reducer::{Actions, DefaultReducer};
+use harry::reducer::{create_on_frame_complete_listener, Actions, DefaultReducer, RenderBudgetConfig};
 use harry_app_utils::document_loader::{LocalDiskFigmaLoader, ShutdownOnGenericErrorResponseHandler};
 use harry_app_utils::layout_helper::HarLayoutHelperManager;
+use harry_test_log::TestHarnessLogger;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::mpsc::channel;
@@ -108,7 +109,7 @@ fn main() {
     };
 
     let displays = config::displays(&wayland);
-    let performance_monitor = Arc::new(DefaultPerformanceMonitor::new().expect("Error creating performance monitor."));
+    let performance_monitor = Arc::new(DefaultPerformanceMonitor::new(TestHarnessLogger::new(false)).expect("Error creating performance monitor."));
     // No side effects: the reducer still needs a channel for them.
     let (side_effects_tx, side_effects_rx) = channel::<()>();
     std::thread::spawn(move || for _ in side_effects_rx {});
@@ -131,6 +132,8 @@ fn main() {
         None,
         Some(performance_monitor),
         Some(layout_helper),
+        // frames queued in the looper and not yet drawn: harry's default
+        RenderBudgetConfig::default().render_ahead_budget,
     );
     let actions = reducer.action_tx();
     let (looper_tx, looper_rx) = channel();
@@ -152,8 +155,8 @@ fn main() {
             .spawn();
 
     // The zones: one Wayland connection to the panel each, bound to the zone's tag.
-    let mut looper = create_looper(&displays, storage);
-    looper.set_ui_event_listener(UiListener::new(actions.clone())).expect("Cannot set the UI event listener");
+    let mut looper = create_looper(&displays, storage, create_on_frame_complete_listener(actions.clone()));
+    looper.set_ui_event_listener(UiListener).expect("Cannot set the UI event listener");
 
     camera::spawn(
         camera::Settings {
@@ -224,6 +227,7 @@ fn watch_panel(socket: std::path::PathBuf, ino: u64) {
 fn create_looper(
     displays: &[config::Display],
     storage: har_platform_api::resource_manager::ResourceManager,
+    frame_done: impl Fn(har_platform_api::looper::RenderToken) + 'static,
 ) -> impl Looper<ResourceManager> {
     let mut options = displays.iter().map(|d| {
         let (width, height) = d.zone.size();
@@ -241,7 +245,7 @@ fn create_looper(
     });
     let first = options.next().expect("At least one zone");
     let mut looper =
-        harry_app_platform_specific::create_looper(first, ResourceManager { storage }).expect("Cannot connect to the panel's zones");
+        harry_app_platform_specific::create_looper(first, ResourceManager { storage }, frame_done).expect("Cannot connect to the panel's zones");
     options.for_each(|o| {
         let id = o.display_id;
         looper.add_display(o).unwrap_or_else(|e| panic!("Cannot add the zone of display {id:?}: {e:?}"));

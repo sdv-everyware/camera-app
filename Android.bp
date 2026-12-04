@@ -46,6 +46,7 @@ rust_binary {
         "libclap",
         "libcustomizations",
         "libeveryware_ui",
+        "libhar_graphics_types",
         "libhar_log",
         "libhar_monitoring",
         "libhar_platform_api",
@@ -54,6 +55,7 @@ rust_binary {
         // the looper of a zone client: it draws into the panel's zones, not to a display
         "libharry_app_platform_specific_client",
         "libharry_app_utils",
+        "libharry_test_log",
         "liblibc",
         "liblog_rust",
         "libv4l2r",
