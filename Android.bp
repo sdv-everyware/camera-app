@@ -84,7 +84,7 @@ rust_binary {
     },
 }
 
-// The design, at camera_app's data path in the image: /vendor/etc/camera-app/camera.dcf.
+// The design, at camera_app's data path in the image: /product/etc/camera-app/camera.dcf.
 prebuilt_etc {
     name: "camera_app_dcf",
     src: "data/camera.dcf",
