@@ -14,16 +14,16 @@
 # waits until the panel's Wayland socket answers, and ends when the panel goes away (its socket is
 # gone or new): init starts it again, and it connects to the new panel. Root, because the panel's
 # Wayland socket in its runtime directory (0750 root:oem_2900) is root's alone; the group camera
-# opens /dev/video*. SELinux domain everyware_camera (the board's sepolicy/vendor).
+# opens /dev/video*. SELinux domain everyware_camera (the board's sepolicy/product).
 # --clip: without a camera the app shows the image's clip (README.md "The clip").
 # --live-tile: the tile plays the stream. --still-interval 1: its picture every second while the
 # full view is open over it (the app's own default is 2).
-service everyware_camera /vendor/bin/camera_app --data-path /vendor/etc/camera-app --clip /vendor/etc/camera-app/clip.mjpeg --still-interval 1 --live-tile
+service everyware_camera /product/bin/camera_app --data-path /product/etc/camera-app --clip /product/etc/camera-app/clip.mjpeg --still-interval 1 --live-tile
     class main
     user root
     group camera
     disabled
-    setenv XDG_RUNTIME_DIR /data/vendor/everyware/run
+    setenv XDG_RUNTIME_DIR /data/everyware/run
 
 on property:init.svc.smarthome=running
     start everyware_camera

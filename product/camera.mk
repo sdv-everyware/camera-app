@@ -11,14 +11,14 @@
 # limitations under the License.
 
 # The panel's camera (camera-app, README.md) in a product: a board product with a USB camera
-# inherits this file (device-rb3). The image gets camera_app and its design on the vendor
-# partition and its service in /vendor/etc/init/everyware/, a directory the board's root init
-# imports (an image without androidboot.init_rc reads /vendor/etc/init on its own, not the
-# directory: such a board imports it). The board's policy gives camera_app its domain
+# inherits this file (device-rb3). The image gets camera_app and its design on the product
+# partition, beside the panel, and its service in /product/etc/init/everyware/, a directory the
+# board's root init imports (an image without androidboot.init_rc reads /product/etc/init on its
+# own, not the directory: such a board imports it). The board's policy gives camera_app its domain
 # everyware_camera.
 PRODUCT_PACKAGES += \
     camera_app \
     camera_app_clip \
     camera_app_dcf
 PRODUCT_COPY_FILES += \
-    packages/services/display_safety/utils/camera-app/product/everyware_camera.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/everyware/everyware_camera.rc
+    packages/services/display_safety/utils/camera-app/product/everyware_camera.rc:$(TARGET_COPY_OUT_PRODUCT)/etc/init/everyware/everyware_camera.rc

@@ -32,7 +32,7 @@ cc_library_static {
         "-Wextra",
         "-Werror",
     ],
-    vendor_available: true,
+    product_available: true,
     visibility: [":__subpackages__"],
 }
 
@@ -46,6 +46,7 @@ rust_binary {
         "libclap",
         "libcustomizations",
         "libeveryware_ui",
+        "libhar_graphics_types",
         "libhar_log",
         "libhar_monitoring",
         "libhar_platform_api",
@@ -54,6 +55,7 @@ rust_binary {
         // the looper of a zone client: it draws into the panel's zones, not to a display
         "libharry_app_platform_specific_client",
         "libharry_app_utils",
+        "libharry_test_log",
         "liblibc",
         "liblog_rust",
         "libv4l2r",
@@ -64,9 +66,10 @@ rust_binary {
         "libhar_ui_model_derive",
     ],
     static_libs: ["libcamera_app_jpeg"],
-    // on the vendor partition, where the board's policy labels it (everyware_camera); its
-    // service is product/everyware_camera.rc
-    vendor: true,
+    // on the product partition, beside the renderer, whose libraries are built for it only;
+    // the product's policy labels it (everyware_camera); its service is
+    // product/everyware_camera.rc
+    product_specific: true,
     min_sdk_version: "29",
     prefer_rlib: true,
     ld_flags: ["-Wl,--no-as-needed"],
@@ -81,13 +84,13 @@ rust_binary {
     },
 }
 
-// The design, at camera_app's data path in the image: /vendor/etc/camera-app/camera.dcf.
+// The design, at camera_app's data path in the image: /product/etc/camera-app/camera.dcf.
 prebuilt_etc {
     name: "camera_app_dcf",
     src: "data/camera.dcf",
     sub_dir: "camera-app",
     filename: "camera.dcf",
-    vendor: true,
+    product_specific: true,
 }
 
 // The modules that need neither the camera nor the panel (src/host_tests.rs: the choice of the
@@ -99,7 +102,7 @@ prebuilt_etc {
     src: "data/clip.mjpeg",
     sub_dir: "camera-app",
     filename: "clip.mjpeg",
-    vendor: true,
+    product_specific: true,
 }
 
 rust_test_host {

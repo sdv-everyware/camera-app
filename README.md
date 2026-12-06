@@ -76,7 +76,7 @@ and then the app takes it.
 
 ## The clip
 
-`data/clip.mjpeg` (`/vendor/etc/camera-app/clip.mjpeg` in the image) is a Motion-JPEG file: JPEG
+`data/clip.mjpeg` (`/product/etc/camera-app/clip.mjpeg` in the image) is a Motion-JPEG file: JPEG
 pictures one after the other, which is what a UVC camera sends, so the clip goes through the same
 decoder and the same cut to the zones (`src/clip.rs` finds the pictures, `src/source.rs` chooses
 between the camera and the clip). It runs at `--clip-fps` (25) and starts again after its last
@@ -133,7 +133,7 @@ keeps the camera live until it says `still` or closes. Any other line ends the c
 
 ```bash
 # by hand, as root on the board (toybox nc speaks unix sockets with -U)
-adb shell 'echo live | nc -U /data/vendor/everyware/run/har-camera'
+adb shell 'echo live | nc -U /data/everyware/run/har-camera'
 ```
 
 ## The panel
@@ -174,15 +174,15 @@ out_rb3/host/linux-x86/nativetest64/camera_app_host_test/camera_app_host_test
 ## How it starts
 
 A board with a USB camera inherits `product/camera.mk` (device-rb3 does): the image gets
-`camera_app` (`/vendor/bin`), its design (`/vendor/etc/camera-app/camera.dcf`), the clip
-(`/vendor/etc/camera-app/clip.mjpeg`) and the service
-`everyware_camera` (`product/everyware_camera.rc`, installed in `/vendor/etc/init/everyware/`, a
+`camera_app` (`/product/bin`), its design (`/product/etc/camera-app/camera.dcf`), the clip
+(`/product/etc/camera-app/clip.mjpeg`) and the service
+`everyware_camera` (`product/everyware_camera.rc`, installed in `/product/etc/init/everyware/`, a
 directory the board's root init imports). init starts it on `init.svc.smarthome=running`, as root
-with the group `camera` (`/dev/video*`) and `XDG_RUNTIME_DIR=/data/vendor/everyware/run`: the
+with the group `camera` (`/dev/video*`) and `XDG_RUNTIME_DIR=/data/everyware/run`: the
 panel's Wayland socket there is root's alone. `camera_app` waits until that socket answers, and
 ends when the panel goes away; init starts it again.
 
-It runs in the SELinux domain `everyware_camera` (device-rb3 `sepolicy/vendor/everyware_camera.te`):
+It runs in the SELinux domain `everyware_camera` (device-rb3 `sepolicy/product/everyware_camera.te`):
 `/dev/video*` and sysfs to find the camera, the GPU's render node, its design, the panel's Wayland
 socket, its control socket in the runtime directory (labeled `everyware_camera_socket`, which the
 panel may connect to) and `setsched` for its decode thread; no network. The panel's other
@@ -198,9 +198,9 @@ everyware_camera` (two camera apps refuse each other):
 adb root
 adb shell stop everyware_camera
 adb shell mkdir -p /data/local/tmp/camera-app
-adb push out_rb3/target/product/sdv_media_db845c/vendor/bin/camera_app /data/local/tmp/camera-app/
+adb push out_rb3/target/product/sdv_media_db845c/product/bin/camera_app /data/local/tmp/camera-app/
 adb push packages/services/display_safety/utils/camera-app/data/camera.dcf /data/local/tmp/camera-app/
-adb shell 'cd /data/local/tmp/camera-app; XDG_RUNTIME_DIR=/data/vendor/everyware/run \
+adb shell 'cd /data/local/tmp/camera-app; XDG_RUNTIME_DIR=/data/everyware/run \
     LD_LIBRARY_PATH=/system/lib64:/vendor/lib64 nohup ./camera_app > camera-app.log 2>&1 &'
 adb logcat -s camera-app
 ```

@@ -25,7 +25,7 @@ first.
 
 The other side is smarthome-app (`src/camera.rs`, `design/camera-patch.js`): the nodes that show
 `#zone/camera` and `#zone/camera-live`, the LIVE chips and the control socket's client. The
-domain everyware_camera is device-rb3's (`sepolicy/vendor/everyware_camera.te`). The zones' tags and sizes and the socket's lines are
+domain everyware_camera is device-rb3's (`sepolicy/product/everyware_camera.te`). The zones' tags and sizes and the socket's lines are
 shared: change both sides.
 
 ## Rules
