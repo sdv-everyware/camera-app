@@ -13,8 +13,10 @@
 //! The zones' pictures, as harry's reference app keeps its camera preview (reference/harry-app
 //! main.rs): one slot per zone in a raw image storage of the app's own, which the renderers of
 //! both displays share (resource_loader.rs), and new pixels for a slot through the looper's
-//! resource client. The looper puts them into the storage and redraws the displays that show
-//! the slot, uploading the texture at the picture's own size; the reducer is not involved.
+//! resource client. The looper puts them into the storage and marks the slot's texture; that
+//! alone draws nothing, so each picture is followed by a request to draw its zone's display
+//! again (`LooperMessage::RequestRedraw`): the looper uploads the texture at the picture's own
+//! size and draws the last display list with it. The reducer is not involved.
 //!
 //! At most one picture per zone is on its way to the looper: the next one goes when the storage
 //! holds the last one sent. A looper that falls behind (a slow panel) gets fewer frames, not a
@@ -24,9 +26,10 @@
 use crate::config::Zone;
 use customizations::ImageContentData;
 use har_graphics_types::Resource;
-use har_platform_api::looper::ResourceManagerClient;
+use har_platform_api::looper::{LooperMessage, RedrawTarget, ResourceManagerClient};
 use har_platform_api::resource_manager::ResourceManager;
 use har_types::resources::{RawImageData, ResourceToken};
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 /// The full view's picture while it is closed: one pixel of the design's dark, stretched.
@@ -48,18 +51,21 @@ const RETIRED: usize = 3;
 pub struct Pictures {
     storage: ResourceManager,
     client: ResourceManagerClient,
+    /// The looper, for the request to draw a zone whose picture changed.
+    looper: Sender<LooperMessage>,
     slots: [Slot; 2],
 }
 
 impl Pictures {
-    /// A slot per zone in `storage` (the renderers' storage: a clone shares it).
-    pub fn new(storage: &ResourceManager, client: ResourceManagerClient) -> Result<Pictures, String> {
+    /// A slot per zone in `storage` (the renderers' storage: a clone shares it). `client` and
+    /// `looper` are the two ends of the same looper: its resource client and its channel.
+    pub fn new(storage: &ResourceManager, client: ResourceManagerClient, looper: Sender<LooperMessage>) -> Result<Pictures, String> {
         let mut storage = storage.clone();
         let mut slot = || -> Result<Slot, String> {
             Ok(Slot { token: storage.add_resource(RawImageData::default())?, sent: None, told: None, retired: Vec::new() })
         };
         let slots = [slot()?, slot()?];
-        Ok(Pictures { storage, client, slots })
+        Ok(Pictures { storage, client, looper, slots })
     }
 
     /// Whether a new picture of `zone` may go: the looper took the last one.
@@ -78,12 +84,19 @@ impl Pictures {
         Arc::try_unwrap(retired.swap_remove(i)).ok()
     }
 
-    /// Sends a picture of `zone`. Some(content) when the zone's frame must be told (its first
-    /// picture, another size): the caller hands it to the reducer.
+    /// Sends a picture of `zone` and asks the looper to draw the zone with it: without the
+    /// request the picture would wait for the reducer's next frame (the tile's clock, once a
+    /// second). Some(content) when the zone's frame must be told (its first picture, another
+    /// size): the caller hands it to the reducer.
     pub fn send(&mut self, zone: Zone, rgba: Vec<u8>, width: u32, height: u32) -> Result<Option<ImageContentData>, String> {
         let data = Arc::new(rgba);
         let slot = &mut self.slots[zone as usize];
         self.client.update(slot.token, RawImageData::from_arc_data(data.clone(), width, height)).map_err(|e| format!("{e:?}"))?;
+        // after the update in the looper's queue: a frame of the reducer in the same batch
+        // replaces the request (it draws the zone and uploads the picture itself)
+        self.looper
+            .send(LooperMessage::RequestRedraw(RedrawTarget::SpecificDisplays(vec![zone.display()])))
+            .map_err(|e| format!("the looper is gone: {e}"))?;
         if let Some(old) = slot.sent.replace(data) {
             slot.retired.push(old);
             if slot.retired.len() > RETIRED {

@@ -139,7 +139,7 @@ fn main() {
     let (looper_tx, looper_rx) = channel();
     // the zones' pictures: a slot each in the renderers' storage, new pixels through the looper
     let storage = har_platform_api::resource_manager::ResourceManager::new();
-    let pictures = pictures::Pictures::new(&storage, create_resource_manager_client(looper_tx.clone()))
+    let pictures = pictures::Pictures::new(&storage, create_resource_manager_client(looper_tx.clone()), looper_tx.clone())
         .expect("Cannot make the pictures' slots");
 
     log::info!("camera: the design from {}", args.data_path);
