@@ -13,6 +13,7 @@
 //! What the camera is doing, in the words the zones show, and when the tile takes its next
 //! still.
 
+use crate::protocol::Mode;
 use std::time::{Duration, Instant};
 
 /// The camera's state as the app shows it.
@@ -89,9 +90,9 @@ impl Stills {
 
     /// Whether the frame of `now` is the tile's picture. A tile that plays the stream (`plays`)
     /// takes every frame; behind the open full view it keeps to its stills, as a tile that
-    /// does not play: nobody watches it there.
-    pub fn wants(&self, now: Instant, plays: bool, full_view: bool) -> bool {
-        (plays && !full_view) || self.due(now)
+    /// does not play: nobody watches it there. A hidden tile takes none.
+    pub fn wants(&self, now: Instant, plays: bool, mode: Mode) -> bool {
+        mode.tile && ((plays && !mode.live) || self.due(now))
     }
 
     /// A still was shown at `now`.
@@ -99,7 +100,8 @@ impl Stills {
         self.last = Some(now);
     }
 
-    /// The camera started again: its first frame is the next still.
+    /// The camera started again, or the tile is on the screen again: the first frame is the next
+    /// still.
     pub fn reset(&mut self) {
         self.last = None;
     }
@@ -144,18 +146,36 @@ mod tests {
 
     #[test]
     fn a_tile_that_plays_takes_every_frame_until_the_full_view_opens() {
+        const CLOSED: Mode = Mode { live: false, tile: true };
+        const OPEN: Mode = Mode { live: true, tile: true };
         let t0 = Instant::now();
         let mut s = Stills::new(Duration::from_secs(5));
         s.taken(t0);
         let next_frame = t0 + Duration::from_millis(40);
-        assert!(!s.wants(next_frame, false, false), "stills: the next frame is not due");
-        assert!(s.wants(next_frame, true, false), "plays: every frame");
-        assert!(!s.wants(next_frame, true, true), "plays, behind the full view: stills");
-        assert!(s.wants(t0 + Duration::from_secs(5), true, true), "and a still when one is due");
+        assert!(!s.wants(next_frame, false, CLOSED), "stills: the next frame is not due");
+        assert!(s.wants(next_frame, true, CLOSED), "plays: every frame");
+        assert!(!s.wants(next_frame, true, OPEN), "plays, behind the full view: stills");
+        assert!(s.wants(t0 + Duration::from_secs(5), true, OPEN), "and a still when one is due");
         // a tile that does not play: the still schedule, whatever the full view does
-        assert!(!s.wants(next_frame, false, true));
-        assert!(s.wants(t0 + Duration::from_secs(5), false, false));
-        assert!(s.wants(t0 + Duration::from_secs(5), false, true));
+        assert!(!s.wants(next_frame, false, OPEN));
+        assert!(s.wants(t0 + Duration::from_secs(5), false, CLOSED));
+        assert!(s.wants(t0 + Duration::from_secs(5), false, OPEN));
+    }
+
+    #[test]
+    fn a_hidden_tile_takes_no_frame_and_the_first_one_when_it_is_back() {
+        let t0 = Instant::now();
+        let mut s = Stills::new(Duration::from_secs(5));
+        for live in [false, true] {
+            let hidden = Mode { live, tile: false };
+            assert!(!s.wants(t0, true, hidden) && !s.wants(t0, false, hidden), "not even the first");
+        }
+        // back on the screen: the next frame at once, also for a tile that does not play
+        s.taken(t0);
+        let back = t0 + Duration::from_millis(40);
+        assert!(!s.wants(back, false, Mode::default()));
+        s.reset();
+        assert!(s.wants(back, false, Mode::default()));
     }
 
     #[test]

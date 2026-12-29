@@ -13,6 +13,7 @@ its looper is a Wayland zone client (`libharry_app_platform_specific_client`), a
  panel (smarthome_app)  #camera/feed ◄─── #zone/camera       (904 x 360, plays; or a still every 1 s)
                         full view    ◄─── #zone/camera-live  (1920 x 1080, live while shown)
    tile's ↗ / close ──"live" / "still"──► control socket har-camera ──► camera thread
+   tab changed     ──"hidden" / "shown"──► (the same socket)
    LIVE chip       ◄──"on" / "off"──────┘
 ```
 
@@ -21,7 +22,8 @@ its looper is a Wayland zone client (`libharry_app_platform_specific_client`), a
   stream runs at the camera's slowest rate from 5 frames a second. With `--live-tile` (the
   image's service has it) the tile plays the stream: the stream runs at the live rate and every
   frame is the tile's picture; while the full view is open over the tile, the tile is back to
-  its stills.
+  its stills. While the panel says `hidden` (another tab shows), no frame is decoded or sent for
+  the tile: it keeps its last picture, and the first frame after `shown` is its next one.
 - **The full view**: while the panel says `live`, every frame goes to `#zone/camera-live`, at
   the camera's fastest rate up to `--live-fps` (30). When the panel says `still` or closes its
   connection, the full view goes back to its dark fill, and the camera to stills (with
@@ -127,9 +129,12 @@ could take its frames from `ICameraDevice`.
 
 `camera_app` listens on `har-camera` next to the panel's Wayland socket (`$XDG_RUNTIME_DIR`,
 without one `/data/local/tmp`; `--control-socket`), a unix stream socket, rw for its user and
-group. One word a line (`src/protocol.rs`): the panel writes `live` or `still`, the app writes
-`on` or `off` at the connection's start and at every change. A connection that asked for `live`
-keeps the camera live until it says `still` or closes. Any other line ends the connection.
+group. One word a line (`src/protocol.rs`): the panel writes `live` or `still` for the full view
+and `hidden` or `shown` for the tile, the app writes `on` or `off` at the connection's start and at
+every change. A connection that asked for `live` keeps the camera live until it says `still` or
+closes; one that said `hidden` keeps the tile without pictures until it says `shown` or closes. The
+panel says both again to a camera app that starts anew. A word the app does not know is logged and
+passed over; a line of more than 16 characters ends the connection.
 
 ```bash
 # by hand, as root on the board (toybox nc speaks unix sockets with -U)

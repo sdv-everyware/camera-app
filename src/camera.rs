@@ -16,7 +16,9 @@
 //! view, control.rs) the stream runs at the live rate and every frame becomes the full view's
 //! picture, the tile still getting its still. With `live_tile` the tile plays the stream: the
 //! stream always runs at the live rate and every frame is the tile's picture too, while the
-//! full view is closed. Without a camera, or when it stops, the zones show the offline state
+//! full view is closed. While the panel says that the tile is hidden, its frames are neither
+//! decoded nor sent; the stream itself keeps its rate, so the tile is back with the next frame.
+//! Without a camera, or when it stops, the zones show the offline state
 //! and the thread looks for the camera again every RETRY. With a clip (`--clip`, source.rs)
 //! the clip's pictures come instead while there is no camera.
 //!
@@ -35,6 +37,7 @@ use crate::jpeg;
 use crate::meter::Live;
 use crate::picture::{self, Rect};
 use crate::pictures::Pictures;
+use crate::protocol::Mode;
 use crate::source::{Source, Wanted};
 use crate::status::{Health, Offline, Status, Stills};
 use harry::reducer::Actions;
@@ -70,11 +73,11 @@ pub struct Settings {
     pub live_tile: bool,
 }
 
-/// Starts the thread. `modes` says live (true) or stills; `pictures` takes the zones' pictures,
-/// `actions` the zones' state, `board` the state for the panel.
+/// Starts the thread. `modes` says what the panel shows of the camera; `pictures` takes the
+/// zones' pictures, `actions` the zones' state, `board` the state for the panel.
 pub fn spawn(
     settings: Settings,
-    modes: Receiver<bool>,
+    modes: Receiver<Mode>,
     pictures: Pictures,
     actions: Sender<Actions<CameraAction>>,
     board: Arc<Board>,
@@ -87,11 +90,11 @@ pub fn spawn(
 
 struct Worker {
     settings: Settings,
-    modes: Receiver<bool>,
+    modes: Receiver<Mode>,
     pictures: Pictures,
     actions: Sender<Actions<CameraAction>>,
     board: Arc<Board>,
-    live: bool,
+    mode: Mode,
     status: Status,
     stills: Stills,
     /// Since when frames do not decode.
@@ -110,7 +113,7 @@ struct Worker {
 impl Worker {
     fn new(
         settings: Settings,
-        modes: Receiver<bool>,
+        modes: Receiver<Mode>,
         pictures: Pictures,
         actions: Sender<Actions<CameraAction>>,
         board: Arc<Board>,
@@ -122,7 +125,7 @@ impl Worker {
             pictures,
             actions,
             board,
-            live: false,
+            mode: Mode::default(),
             status: Status::Starting,
             stills,
             health: Health::default(),
@@ -136,7 +139,7 @@ impl Worker {
 
     /// Whether the stream runs at the live rate: for the full view, or for a tile that plays.
     fn fast(&self) -> bool {
-        self.live || self.settings.live_tile
+        self.mode.live || self.settings.live_tile
     }
 
     fn run(mut self) {
@@ -173,7 +176,7 @@ impl Worker {
     fn stream(&mut self, camera: &mut Source) -> CaptureError {
         let mut stalls = 0;
         loop {
-            let was_live = self.live;
+            let was = self.mode;
             let was_fast = self.fast();
             self.take_modes();
             if self.fast() != was_fast {
@@ -181,11 +184,16 @@ impl Worker {
                     return e;
                 }
             }
-            if self.live != was_live {
+            if self.mode.tile && !was.tile {
+                // the tile is on the screen again: the next frame, whatever came before it
+                self.stills.reset();
+                self.health = Health::default();
+            }
+            if self.mode.live != was.live {
                 self.meter = Live::default();
                 self.meter_since = Instant::now();
                 self.last_shown = None;
-                if !self.live {
+                if !self.mode.live {
                     // the full view is closed: it opens dark next time, not on an old frame
                     match self.pictures.darken(Zone::Live) {
                         Ok(told) => self.tell(Zone::Live, told),
@@ -220,23 +228,23 @@ impl Worker {
     /// looper has not taken skips this one.
     fn on_frame(&mut self, camera: &Source, frame: &Frame) {
         let now = Instant::now();
-        let still = self.stills.wants(now, self.settings.live_tile, self.live)
+        let still = self.stills.wants(now, self.settings.live_tile, self.mode)
             && now.duration_since(self.started) >= WARM_UP;
         let mut zones = Vec::new();
         if still && self.pictures.ready(Zone::Tile) {
             zones.push(Zone::Tile);
         }
-        if self.live {
+        if self.mode.live {
             zones.push(Zone::Live);
             self.meter.frame(frame.sequence, frame.stale);
         }
         if zones.is_empty() {
             return;
         }
-        let spare = if self.live { self.pictures.spare(Zone::Live) } else { None };
+        let spare = if self.mode.live { self.pictures.spare(Zone::Live) } else { None };
         match pictures(camera, frame, &zones, spare) {
             Some(pictures) => {
-                if self.live {
+                if self.mode.live {
                     self.meter.decode.add(now.elapsed());
                 }
                 self.health.good();
@@ -320,8 +328,8 @@ impl Worker {
 
     /// The last mode the panel asked for, without waiting.
     fn take_modes(&mut self) {
-        while let Ok(live) = self.modes.try_recv() {
-            self.live = live;
+        while let Ok(mode) = self.modes.try_recv() {
+            self.mode = mode;
         }
     }
 
@@ -334,7 +342,7 @@ impl Worker {
                 return;
             }
             match self.modes.recv_timeout(left) {
-                Ok(live) => self.live = live,
+                Ok(mode) => self.mode = mode,
                 Err(RecvTimeoutError::Timeout) => return,
                 // the control socket is gone: the app is ending, or it never had one
                 Err(RecvTimeoutError::Disconnected) => {
