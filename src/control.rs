@@ -19,10 +19,11 @@
 //! panel ──connect──► $XDG_RUNTIME_DIR/har-camera (this app listens)
 //!   ◄── "on" | "off"          at once, then at every change   (Board::set)
 //!   ──► "live" | "still"      the full view opened / closed   (protocol::Demand -> camera.rs)
-//!   closed by the panel: its live request ends; closed by this app: the camera app is gone
+//!   ──► "hidden" | "shown"    the tile's screen went away / is there again   (the same)
+//!   closed by the panel: what it asked for ends; closed by this app: the camera app is gone
 //! ```
 
-use crate::protocol::{self, Demand, Lines};
+use crate::protocol::{self, Demand, Lines, Mode};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -92,9 +93,9 @@ impl Board {
     }
 }
 
-/// Listens on `path` and hands the panel's mode (true: live) to `modes`. The board says the
+/// Listens on `path` and hands the panel's mode to `modes`. The board says the
 /// camera's state to the clients. AddrInUse when another camera app serves the socket.
-pub fn start(path: &Path, modes: Sender<bool>) -> std::io::Result<Arc<Board>> {
+pub fn start(path: &Path, modes: Sender<Mode>) -> std::io::Result<Arc<Board>> {
     // a socket someone answers on is another camera app's: not taken over
     if UnixStream::connect(path).is_ok() {
         return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, "another camera app serves it"));
@@ -144,11 +145,11 @@ pub fn start(path: &Path, modes: Sender<bool>) -> std::io::Result<Arc<Board>> {
     Ok(board)
 }
 
-/// One client: its lines until it closes or says something else than the protocol's words.
-fn serve(id: u64, mut stream: UnixStream, board: &Board, demand: &Mutex<Demand>, modes: &Sender<bool>) {
+/// One client: its lines until it closes; a word that is not the protocol's is passed over.
+fn serve(id: u64, mut stream: UnixStream, board: &Board, demand: &Mutex<Demand>, modes: &Sender<Mode>) {
     let mut lines = Lines::default();
     let mut buf = [0u8; 64];
-    'read: loop {
+    loop {
         let n = match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => n,
@@ -161,13 +162,13 @@ fn serve(id: u64, mut stream: UnixStream, board: &Board, demand: &Mutex<Demand>,
         };
         for line in got {
             let Some(request) = protocol::parse(&line) else {
-                log::warn!("camera: control client {id}: unknown line ({} bytes), closed", line.len());
-                break 'read;
+                log::warn!("camera: control client {id}: unknown line ({} bytes), passed over", line.len());
+                continue;
             };
             log::info!("camera: control client {id}: {request:?}");
             if let Ok(mut d) = demand.lock() {
                 if d.ask(id, request) {
-                    let _ = modes.send(d.live());
+                    let _ = modes.send(d.mode());
                 }
             }
         }
@@ -176,7 +177,7 @@ fn serve(id: u64, mut stream: UnixStream, board: &Board, demand: &Mutex<Demand>,
     let _ = stream.shutdown(std::net::Shutdown::Both);
     if let Ok(mut d) = demand.lock() {
         if d.gone(id) {
-            let _ = modes.send(d.live());
+            let _ = modes.send(d.mode());
         }
     }
     log::info!("camera: control client {id} gone");
@@ -246,9 +247,13 @@ mod tests {
         s
     }
 
-    fn mode(rx: &Receiver<bool>) -> bool {
+    fn mode(rx: &Receiver<Mode>) -> Mode {
         rx.recv_timeout(Duration::from_secs(5)).expect("a mode")
     }
+
+    const LIVE: Mode = Mode { live: true, tile: true };
+    const STILL: Mode = Mode { live: false, tile: true };
+    const HIDDEN: Mode = Mode { live: false, tile: false };
 
     #[test]
     fn a_client_hears_the_state_and_its_live_ends_with_it() {
@@ -264,18 +269,32 @@ mod tests {
         board.set(true);
         assert_eq!(line(&mut r), "on\n");
         (&client).write_all(b"live\n").unwrap();
-        assert!(mode(&rx));
+        assert_eq!(mode(&rx), LIVE);
         (&client).write_all(b"still\nlive\n").unwrap();
-        assert!(!mode(&rx));
-        assert!(mode(&rx));
+        assert_eq!(mode(&rx), STILL);
+        assert_eq!(mode(&rx), LIVE);
         // the panel goes away while live: back to stills
         drop(r);
         drop(client);
-        assert!(!mode(&rx));
+        assert_eq!(mode(&rx), STILL);
     }
 
     #[test]
-    fn an_unknown_word_ends_the_connection() {
+    fn a_hidden_tile_is_shown_again_by_the_word_or_the_end_of_the_connection() {
+        let p = path("tile");
+        let _dir = Dir(p.clone());
+        let (tx, rx) = channel();
+        let _board = start(&p, tx).unwrap();
+        let client = UnixStream::connect(&p).unwrap();
+        (&client).write_all(b"hidden\nshown\nhidden\n").unwrap();
+        assert_eq!([mode(&rx), mode(&rx), mode(&rx)], [HIDDEN, STILL, HIDDEN]);
+        // the panel is gone: the next one starts with its tile shown
+        drop(client);
+        assert_eq!(mode(&rx), STILL);
+    }
+
+    #[test]
+    fn an_unknown_word_is_passed_over_and_a_long_line_ends_the_connection() {
         let p = path("word");
         let _dir = Dir(p.clone());
         let (tx, rx) = channel();
@@ -283,10 +302,12 @@ mod tests {
         let client = UnixStream::connect(&p).unwrap();
         let mut r = BufReader::new(client.try_clone().unwrap());
         assert_eq!(line(&mut r), "off\n");
-        (&client).write_all(b"live\nzoom\n").unwrap();
-        assert!(mode(&rx));
-        // closed by the app: its live request ends with it
-        assert!(!mode(&rx));
+        (&client).write_all(b"live\nzoom\nhidden\n").unwrap();
+        assert_eq!(mode(&rx), LIVE);
+        assert_eq!(mode(&rx), Mode { live: true, tile: false }, "the word after the unknown one counts");
+        // longer than any word: closed by the app, and what the client asked for ends with it
+        (&client).write_all(&[b'x'; protocol::MAX_LINE + 1]).unwrap();
+        assert_eq!(mode(&rx), STILL);
         assert_eq!(line(&mut r), "", "end of the connection");
     }
 

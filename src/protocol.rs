@@ -15,13 +15,17 @@
 //!
 //! ```text
 //! panel ──"live\n" / "still\n"──► camera_app    the full view opened / closed
+//! panel ──"hidden\n" / "shown\n"──► camera_app  the tile's screen went away / is there again
 //! panel ◄──"on\n" / "off\n"────── camera_app    the camera delivers / does not (at connect, at
 //!                                               every change): the tile's LIVE chip
 //! ```
 //!
 //! A connection that asked for live keeps the full view live until it says still or closes: a
-//! panel that dies does not leave the full view's frames coming. Anything else than
-//! the two words, or a line longer than MAX_LINE, ends the connection.
+//! panel that dies does not leave the full view's frames coming. In the same way the tile is
+//! hidden while a connection that said hidden is there and has not said shown: no picture is
+//! decoded or sent for it. A connection that says neither has its tile shown. A word this app
+//! does not know is logged and passed over, so a newer panel keeps its connection; a line longer
+//! than MAX_LINE ends it.
 
 use std::collections::HashSet;
 
@@ -33,6 +37,8 @@ pub const MAX_LINE: usize = 16;
 pub enum Request {
     Live,
     Still,
+    Hidden,
+    Shown,
 }
 
 /// The word of one line (without the newline), or None for anything else.
@@ -40,6 +46,8 @@ pub fn parse(line: &[u8]) -> Option<Request> {
     match line {
         b"live" => Some(Request::Live),
         b"still" => Some(Request::Still),
+        b"hidden" => Some(Request::Hidden),
+        b"shown" => Some(Request::Shown),
         _ => None,
     }
 }
@@ -80,30 +88,50 @@ impl Lines {
     }
 }
 
-/// Which connections want the live view. The camera is live while one does.
+/// What the camera delivers pictures for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mode {
+    /// The full view is open: every frame is its picture.
+    pub live: bool,
+    /// The tile is on the screen.
+    pub tile: bool,
+}
+
+impl Default for Mode {
+    fn default() -> Self {
+        Mode { live: false, tile: true }
+    }
+}
+
+/// Which connections want the live view, and which hid the tile. The camera is live while one
+/// wants it, the tile is hidden while one says so.
 #[derive(Debug, Default)]
 pub struct Demand {
     live: HashSet<u64>,
+    hidden: HashSet<u64>,
 }
 
 impl Demand {
     /// Connection `client` asked for `request`. True when the camera's mode changes with it.
     pub fn ask(&mut self, client: u64, request: Request) -> bool {
-        let was = self.live();
+        let was = self.mode();
         match request {
             Request::Live => self.live.insert(client),
             Request::Still => self.live.remove(&client),
+            Request::Hidden => self.hidden.insert(client),
+            Request::Shown => self.hidden.remove(&client),
         };
-        was != self.live()
+        was != self.mode()
     }
 
     /// Connection `client` closed. True when the camera's mode changes with it.
     pub fn gone(&mut self, client: u64) -> bool {
-        self.ask(client, Request::Still)
+        let still = self.ask(client, Request::Still);
+        self.ask(client, Request::Shown) || still
     }
 
-    pub fn live(&self) -> bool {
-        !self.live.is_empty()
+    pub fn mode(&self) -> Mode {
+        Mode { live: !self.live.is_empty(), tile: self.hidden.is_empty() }
     }
 }
 
@@ -112,9 +140,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_words_and_nothing_else() {
+    fn four_words_and_nothing_else() {
         assert_eq!(parse(b"live"), Some(Request::Live));
         assert_eq!(parse(b"still"), Some(Request::Still));
+        assert_eq!(parse(b"hidden"), Some(Request::Hidden));
+        assert_eq!(parse(b"shown"), Some(Request::Shown));
         assert_eq!(parse(b"LIVE"), None);
         assert_eq!(parse(b"live "), None);
         assert_eq!(parse(b""), None);
@@ -135,13 +165,30 @@ mod tests {
     #[test]
     fn live_while_one_connection_wants_it() {
         let mut d = Demand::default();
-        assert!(!d.live());
+        assert!(!d.mode().live);
         assert!(d.ask(1, Request::Live), "still -> live");
         assert!(!d.ask(2, Request::Live), "live already");
         assert!(!d.ask(1, Request::Still), "2 still wants live");
         assert!(d.gone(2), "the last one went: back to stills");
-        assert!(!d.live());
+        assert!(!d.mode().live);
         assert!(!d.gone(3), "a connection that never asked");
         assert!(!d.ask(4, Request::Still));
+    }
+
+    #[test]
+    fn the_tile_is_hidden_while_one_connection_says_so() {
+        let mut d = Demand::default();
+        assert_eq!(d.mode(), Mode { live: false, tile: true }, "shown until someone says else");
+        assert!(d.ask(1, Request::Hidden));
+        assert!(!d.ask(1, Request::Hidden), "hidden already");
+        assert!(d.ask(1, Request::Live), "the full view opens over it");
+        assert_eq!(d.mode(), Mode { live: true, tile: false });
+        assert!(d.ask(1, Request::Shown));
+        assert_eq!(d.mode(), Mode { live: true, tile: true });
+        // a panel that dies leaves neither a hidden tile nor a live camera
+        d.ask(1, Request::Hidden);
+        assert!(d.gone(1));
+        assert_eq!(d.mode(), Mode::default());
+        assert!(!d.gone(1));
     }
 }
